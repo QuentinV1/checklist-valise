@@ -300,7 +300,7 @@ export async function setDocSettingsFirestore(appState) {
 export async function submitFeedbackFirestore({ appId, appName, type, comment, context }) {
   const instance = await initFirebase();
   const user = currentUser || instance?.auth?.currentUser || null;
-  if (!instance || !instance.db || !user || !user.emailVerified || !user.email || !navigator.onLine) {
+  if (!instance || !instance.db || !user || !user.email || !navigator.onLine) {
     return false;
   }
   const { collection, addDoc, serverTimestamp } = instance.fsMod;
@@ -308,6 +308,49 @@ export async function submitFeedbackFirestore({ appId, appName, type, comment, c
     appId: String(appId || 'checklist-valise').slice(0, 60),
     appName: String(appName || 'Checklist Valise').slice(0, 80),
     type: type === 'bug' ? 'bug' : 'evolution',
+    comment: String(comment || '').trim().slice(0, 2000),
+    status: 'open',
+    authorUid: user.uid,
+    authorEmail: user.email.trim().toLowerCase(),
+    authorName: (user.displayName || '').trim().slice(0, 80),
+    context: String(context || '').slice(0, 300),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return true;
+}
+
+export async function submitAutoBugFirestore({ appId, appName, comment, context, fingerprint }) {
+  const instance = await initFirebase();
+  const user = currentUser || instance?.auth?.currentUser || null;
+  if (!instance || !instance.db || !user || !user.email || !navigator.onLine || !fingerprint) {
+    return false;
+  }
+  const { doc, getDoc, setDoc, updateDoc, increment, serverTimestamp } = instance.fsMod;
+  const safeApp = String(appId || 'checklist-valise').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 60);
+  const safeFp = String(fingerprint).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  const ref = doc(instance.db, 'hub_feedbacks', `auto_${safeApp}_${safeFp}`);
+  const snap = await getDoc(ref);
+  if (snap.exists()) {
+    const existing = snap.data();
+    const status = typeof existing.status === 'string' ? existing.status : 'open';
+    if (status === 'open' || status === 'in_progress') {
+      await updateDoc(ref, {
+        occurrences: increment(1),
+        lastOccurredAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  }
+  await setDoc(ref, {
+    appId: String(appId || 'checklist-valise').slice(0, 60),
+    appName: String(appName || 'Checklist Valise').slice(0, 80),
+    type: 'bug',
+    tags: ['auto'],
+    fingerprint: safeFp,
+    occurrences: 1,
+    lastOccurredAt: serverTimestamp(),
     comment: String(comment || '').trim().slice(0, 2000),
     status: 'open',
     authorUid: user.uid,
@@ -342,5 +385,6 @@ window.ValiseFirebase = {
   clearCachedAuthAccess,
   getCachedAuthAccess,
   renderAccessControlPanel,
-  submitFeedback: submitFeedbackFirestore
+  submitFeedback: submitFeedbackFirestore,
+  submitAutoBug: submitAutoBugFirestore
 };

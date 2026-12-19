@@ -172,6 +172,48 @@ export async function resolveUserAccess(fb, appId, userEmail) {
   };
 }
 
+const HUB_APP_NAMES = {
+  'app-charcuterie': "L'Affinoir (Charcuterie)",
+  'app-peche': 'App Pêche',
+  'app-voyage': 'App Voyage',
+  'budget-previsionnel': 'Budget Prévisionnel',
+  'cave-a-vin': 'La Cave à Vin',
+  'checklist-valise': 'Checklist Valise',
+  'livre-recettes': 'Livre de Recettes',
+  'suivi-chasse': 'Suivi Chasse',
+  'travaux-maison': 'Travaux Maison',
+  'mes-projets-ui': 'Mes Projets UI',
+};
+
+const recordedHubConnections = new Set();
+
+async function recordHubConnection(fb, appId, user) {
+  if (!fb?.db || !fb?.fsMod || !appId || !user?.uid || !user?.email) return;
+  const key = `${user.uid}_${appId}`;
+  if (recordedHubConnections.has(key)) return;
+  recordedHubConnections.add(key);
+  try {
+    const { doc, setDoc, serverTimestamp, increment } = fb.fsMod;
+    if (typeof setDoc !== 'function' || typeof doc !== 'function') return;
+    const payload = {
+      uid: user.uid,
+      email: normalizeEmail(user.email),
+      appId: String(appId).slice(0, 60),
+      appName: (HUB_APP_NAMES[appId] || String(appId)).slice(0, 80),
+      connectedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      connectionCount: typeof increment === 'function' ? increment(1) : 1,
+    };
+    const cleanName = typeof user.displayName === 'string' ? user.displayName.trim() : '';
+    if (cleanName) payload.displayName = cleanName.slice(0, 120);
+    const cleanPhoto = typeof user.photoURL === 'string' ? user.photoURL.trim() : '';
+    if (cleanPhoto && /^https?:\/\//i.test(cleanPhoto) && cleanPhoto.length <= 500) {
+      payload.photoURL = cleanPhoto;
+    }
+    await setDoc(doc(fb.db, 'hub_connections', key), payload, { merge: true });
+  } catch (_) {}
+}
+
 export async function resolveGateAccess(fb, appId, user) {
   if (!user || !user.email) {
     return { status: 'unauthenticated', access: null };
@@ -204,6 +246,7 @@ export async function resolveGateAccess(fb, appId, user) {
 
   if (access.hasAppAccess) {
     saveCachedAuthAccess(appId, user, access);
+    void recordHubConnection(fb, appId, user);
     return { status: 'allowed', offline: false, fromCache: false, access };
   }
 
